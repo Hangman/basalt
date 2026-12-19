@@ -70,6 +70,8 @@ public:
     static uint64_t buffer_bytes(const Geometry& g, int64_t context, int rows);
     /// The free device bytes held for at least kHomeChunk rows' buffers and margin (wider chunks use extra room).
     static uint64_t reserve_bytes(const Geometry& g, int64_t context);
+    /// The device bytes the narrowest chunk needs beside the staging of the experts off the card, above the tier's floor.
+    static uint64_t min_room(const Geometry& g, int64_t context);
 
     /// Before a read of `rows` more rows: the tier lends the room, the buffers (for up to kMaxChunk of them) and the
     /// staging open and the experts' tables are written. Nothing when already begun with buffers that wide.
@@ -129,7 +131,7 @@ private:
     cudaError_t alloc_all();
     bool restore_tier(cudaStream_t st, std::string& err);
     void free_all();
-    uint64_t work_bytes(int R) const;
+    uint64_t work_bytes(int R) const { return buffer_bytes(m_.geo(), m_.context(), R); }
 
     Mistral5Model& m_;
     std::unique_ptr<Work> w_;

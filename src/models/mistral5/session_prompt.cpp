@@ -215,9 +215,18 @@ model::Result Session::encode_image(const uint8_t* data, size_t bytes, std::vect
             cudaStreamSynchronize(stream_) != cudaSuccess)
             return {model::Status::Error, "mistral5: " + (err.empty() ? std::string("the session stream failed") : err)};
         tier->settle();
-        if (!tier->lend(room))
-            return {model::Status::Error, "mistral5: no room on the card for the image encoder (" + std::to_string(room >> 20) +
-                                              " MiB)"};
+        if (!tier->lend(room)) {
+            tier->shrink();
+            if (core::gpu_mem_info(&free_b, &total_b) != cudaSuccess) (void) cudaGetLastError();
+            if (free_b < tier->free_floor() + room) {
+                std::string rerr;
+                tier->grow();
+                (void) m_.experts()->prompt_begin(stream_, rerr);
+                (void) cudaStreamSynchronize(stream_);
+                return {model::Status::Error, "mistral5: no room on the card for the image encoder (" + std::to_string(room >> 20) +
+                                                  " MiB)"};
+            }
+        }
     }
     const bool encoded = enc.encode(data, bytes, brk.data(), end.data(), rows, n_rows, err);
     if (lend) {

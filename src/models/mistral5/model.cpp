@@ -504,13 +504,14 @@ bool Mistral5Model::open_tier(const model::LoadRequest& req, uint64_t need, uint
     tier_ = std::make_unique<core::ExpertTier>(std::move(s));
     core::ExpertTier::Reserve res;
     res.copies = need;
-    // Prompt buffers for at least an 8K-row chunk and staging for a layer's two-ahead copies of off-card experts.
-    const uint64_t prompt_room = PromptPath::reserve_bytes(g, ctx_);
-    res.homes = need + prompt_room;
+    // Fixed homes cannot be lent to PromptPath::begin(), so leave room beside them for the narrowest prompt chunk and
+    // two layers' staging of the experts off the card (extra copies beside the homes still fill that room during decode
+    // and shrink when a prompt needs it).
+    res.homes = need + PromptPath::min_room(g, ctx_);
     res.per_off = 2 * slot;
     // attach() still needs the full sum for plan_ext(). On reclaim the session is already
     // backed, so a copies-only tier needs just the module allowance above its free floor.
-    res.beside_homes = res.homes - kModuleRoom;
+    res.beside_homes = need - kModuleRoom;
     res.modules = kModuleRoom;
     if (!tier_->open(res, tier_rows_, reads, err)) return false;
     stage_experts_ = g.n_expert;
@@ -535,7 +536,7 @@ model::Result Mistral5Model::attach(const model::LoadRequest& req, std::vector<s
                 off += tier_->locate(l, e).dev == nullptr;
             max_off = std::max(max_off, off);
         }
-        prompt_reserve_bytes_ = PromptPath::reserve_bytes(pack_.geo, ctx_) + 2ull * (uint64_t) max_off * stage_slot_;
+        prompt_reserve_bytes_ = PromptPath::min_room(pack_.geo, ctx_) + 2ull * (uint64_t) max_off * stage_slot_;
         basalt::log::info("basalt mistral5", "prompt reserve: %.0f MiB free above the VRAM reserve (%d expert%s a layer staged)",
                           (double) prompt_reserve_bytes_ / 1048576.0, max_off, max_off == 1 ? "" : "s");
     }

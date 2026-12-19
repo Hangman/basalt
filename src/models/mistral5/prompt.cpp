@@ -161,7 +161,9 @@ uint64_t PromptPath::reserve_bytes(const Geometry& g, int64_t context) {
     return buffer_bytes(g, context, kHomeChunk) + kMargin;
 }
 
-uint64_t PromptPath::work_bytes(int rows) const { return buffer_bytes(m_.geo(), m_.context(), rows); }
+uint64_t PromptPath::min_room(const Geometry& g, int64_t context) {
+    return buffer_bytes(g, context, kMinChunk) + kMargin;
+}
 
 void* PromptBuffers::take(size_t bytes, bool& ok) {
     if (!ok) return nullptr;
@@ -171,7 +173,6 @@ void* PromptBuffers::take(size_t bytes, bool& ok) {
     left -= n;
     return base + left;
 }
-
 cudaError_t PromptPath::alloc_all() {
     const Geometry& g = m_.geo();
     const int64_t R = rows_, P = R * g.n_used;
@@ -297,7 +298,14 @@ bool PromptPath::begin(cudaStream_t st, int rows, bool& windows, std::string& er
         const uint64_t short_b = need - avail;
         // The launch margin stays outside the buffers. Keep displaced copies there too,
         // subject to the untouched range after the actual allocations.
-        const bool lent = round < 8 && tier->partial_lend() && tier->lend(need, true, savings() + kMargin, staged_layers);
+        bool lent = round < 8 && tier->partial_lend() && tier->lend(need, true, savings() + kMargin, staged_layers);
+        if (!lent && !tier->partial_lend()) {
+            // Fixed homes cannot be lent, so drop the extra copies beside them instead: the room the prompt
+            // needs above the floor is the buffers and the staging, and grow() opens the copies again at end().
+            const int64_t before = tier->slots();
+            tier->shrink();
+            lent = tier->slots() < before;
+        }
         if (tier->tier_failed()) {
             err = "could not move the expert copies for the prompt";
             return false;
